@@ -5,8 +5,9 @@ the chosen day go on sale (premieres, skating rink slots, etc.).
 
 ## Using the bot
 
-The bot works in private chats only and answers only users from `ALLOWED_USERS`
-(others get "no access" with their id; the bot leaves any group it is added to).
+The bot works in private chats only (it leaves any group it is added to) and
+answers admins (`ADMIN_IDS`) and users the admin let in. A stranger gets
+**🙋 Запросить доступ**; the request reaches the admins (see "Admin panel").
 
 `/start` opens the menu; two buttons stay at the bottom of the chat:
 **➕ Подписка** and **📋 Мои подписки**. Every flow lives in one message that is
@@ -45,14 +46,17 @@ What a subscriber gets:
 
 - 🎟 when sessions appear, with time, hall, price and free seats.
   It notifies again only when new sessions show up;
-- ⚠️ on the first failed check of the site, ✅ when it responds again;
+- ⚠️ when the site has not answered for an hour ("may miss tickets, check
+  yourself"), ✅ when it works again. Shorter outages are not reported;
+- ⏸ / ▶️ when the admin switches the site off / on;
 - ⌛ when the date has passed: the watch is removed automatically.
 
 Start and stop are only written to the console log.
 
 Each site is fetched once per check for all its watches, on its own schedule
-(`CHECK_INTERVAL` in the site module, ±10% jitter): cinemas every 3 minutes,
-the skating rink every minute. A new watch is checked immediately. Sales are assumed to open in date order: the bot checks
+(`CHECK_INTERVAL` in the site module, ±10% jitter): cinemas every 10 minutes,
+the skating rink every minute. A site that has failed for 6 hours is checked only
+every 6 hours and goes back to normal by itself once it answers. A new watch is checked immediately. Sales are assumed to open in date order: the bot checks
 dates already on sale plus the nearest future date that is not; later dates wait
 (`/list` shows "жду, пока откроется продажа на …") and are checked in the same
 cycle as soon as that date opens. Watches are stored in `watches.json` and survive restarts.
@@ -60,13 +64,12 @@ cycle as soon as that date opens. Watches are stored in `watches.json` and survi
 ## Setup
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.
-2. Find your user id: send the bot anything, it replies with the id
-   (or use @userinfobot).
+2. Find your user id, e.g. with @userinfobot.
 3. Install and run:
 
 ```sh
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env   # fill TELEGRAM_TOKEN and ALLOWED_USERS
+cp .env.example .env   # fill TELEGRAM_TOKEN and ADMIN_IDS
 .venv/bin/python main.py
 ```
 
@@ -78,8 +81,33 @@ user service or a small server.
 | Variable | Meaning |
 |---|---|
 | `TELEGRAM_TOKEN` | Bot token from BotFather |
-| `ALLOWED_USERS` | Comma-separated Telegram user ids allowed to use the bot |
+| `ADMIN_IDS` | Comma-separated Telegram user ids of the admins: always allowed, `/admin`, site failure alerts |
+| `ALLOWED_USERS` | Users let in on first start; after that users are managed in `/admin` (`bot.db`) |
+| `ACCESS_REQUESTS_PER_DAY` | Access requests from strangers forwarded to admins per day (5) |
 | `CHECK_INTERVAL` | Default seconds between checks, for sites without their own (600) |
+
+## Admin panel
+
+`/admin` (or **🛠 Админка** in the menu; only admins see it):
+
+- **🌐 Сайты**: health of every site (🟢 works · 🟡 not answering · 🔴 failing for
+  6 h, checked every 6 h · ⚪ switched off), last error, check now, switch off/on.
+  Switching off pauses the site's subscriptions and tells their subscribers.
+- **👥 Пользователи**: requests, users, rejected, banned; each user card shows
+  their subscriptions and lets you allow, reject, close access or ban.
+  **➕ Добавить по id** lets someone in directly.
+  A stranger can send one request; a rejected user can't ask again, but the admin
+  can still let them in from the list. Banned users get no answer at all.
+  Closing access or banning removes the user's subscriptions.
+- **📊 Статистика**: users, subscriptions, ticket alerts and checks / errors /
+  average response time per site, today and over 7 days.
+- **📣 Рассылка**: a message to every user with access, with a preview first.
+
+Admins get ⚠️ with the error text when a site has not answered for 15 minutes,
+🔴 when it switches to 6-hour checks and ✅ when it recovers.
+
+Users, site state and daily stats are stored in SQLite `bot.db` (each write is a
+transaction); subscriptions stay in `watches.json` (written atomically).
 
 ## Deploy (server)
 
@@ -105,7 +133,7 @@ loginctl enable-linger <user>            # user services run without a login ses
 # as <user>, with a read-only deploy key for the repo
 git clone git@github.com:dkeye/ticket_catcher.git ~/ticket_catcher
 cd ~/ticket_catcher
-cp .env.example .env                     # fill TELEGRAM_TOKEN, ALLOWED_USERS
+cp .env.example .env                     # fill TELEGRAM_TOKEN, ADMIN_IDS
 deploy/install.sh
 ```
 
@@ -170,5 +198,5 @@ Parser tests run against real pages saved in `tests/fixtures/` (gzipped). When a
 site changes its layout and the live test fails, fix the parser and re-record:
 `.venv/bin/python tests/record_fixtures.py moscowcinema`.
 
-A site that fails to answer is reported to subscribers only after it keeps failing
-for 15 minutes (`Checker.FAIL_ALERT_AFTER`): single timeouts are normal.
+Failure thresholds live in `watcher.Checker` (`ADMIN_ALERT_AFTER`,
+`USER_ALERT_AFTER`, `AUTO_OFF_AFTER`, `AUTO_OFF_INTERVAL`).

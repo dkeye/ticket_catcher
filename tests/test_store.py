@@ -54,3 +54,20 @@ def test_old_found_format_is_reset(tmp_path):
     path.write_text(json.dumps([{'id': 'a', 'site': 'kinopark', 'date': '2026-12-11',
                                  'subscribers': [1], 'found': {'k': 'old text line'}}]))
     assert Store(path).all()[0].found == {}
+
+
+def test_save_is_atomic(tmp_path, monkeypatch):
+    path = tmp_path / 'w.json'
+    store = Store(path)
+    store.subscribe(1, 'kinopark', '2026-12-11')
+    good = path.read_text()
+
+    def crash(*args, **kwargs):
+        raise OSError('disk full')
+    monkeypatch.setattr('watcher.os.replace', crash)
+    try:
+        store.subscribe(2, 'kinopark', '2026-12-12')
+    except OSError:
+        pass
+    assert path.read_text() == good, 'a failed write leaves the previous file intact'
+    assert len(Store(path).all()) == 1

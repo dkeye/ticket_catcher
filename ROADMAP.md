@@ -19,7 +19,7 @@ Today access is limited by `ALLOWED_USERS`. To open it up:
   shared fetch + subscriber dedup already guarantee that.
 - **Input safety**: movie filter length limit, dates only within the calendar range,
   site names only from the list (already so).
-- **Ban list** and admin alerts on suspicious activity (see 5).
+- **Ban list**: done in `/admin`; still missing: admin alerts on suspicious activity.
 - Storage: `watches.json` → SQLite once there are many users.
 
 ## 3. Group chats for shared alerts
@@ -41,14 +41,10 @@ Scenario: friends agreed to go to the cinema → the alert goes to their group.
 `/feedback` (+ button in the menu): the next message is forwarded to the admins
 with user id; admins reply by replying to it, the bot relays the answer back.
 
-## 5. Admin panel
+## 5. Admin panel: what is left
 
-`ADMIN_IDS` in `.env`; `/admin` menu:
-
-- stats: users, watches per site, last check, failing sites, messages sent;
-- manage users: ban/unban, allow (while the bot is not public);
-- broadcast to all users;
-- site health: last error per site, alert when a site has been failing for N minutes.
+Done: `/admin` with sites on/off and health, users and access requests, stats, broadcast.
+Later: per-user limits and abuse alerts (see 2), feedback inbox (see 4).
 
 ## 6. Telegram Mini App
 

@@ -1,6 +1,6 @@
 """Telegram bot: subscribe to ticket watches, get notified when sessions appear.
 
-Works in private chats only; access is limited to ALLOWED_USERS.
+Works in private chats only; access: admins (.env) and users allowed via /admin (bot.db).
 UI: one message per flow, edited in place (menu -> site -> date -> movie -> done).
 """
 import calendar
@@ -9,13 +9,13 @@ import threading
 from datetime import date, datetime
 from html import escape
 
-import telebot
-from telebot import apihelper, types
+from telebot import types
 
-from config import ALLOWED_USERS, CHECK_INTERVAL, TOKEN
+import admin  # registers the /admin handlers before the catch-all button handler below
+from app import ADMIN_IDS, allowed, bot, button, checker, db, is_admin, request_access, send, show, store
 from formatting import format_sessions
 from sites import get_site, site_names
-from watcher import WEEKDAYS, Checker, Store
+from watcher import WEEKDAYS
 
 HELP = (
     '<b>Как это работает</b>\n\n'
@@ -36,57 +36,11 @@ MAX_MOVIE_BUTTONS = 12
 BTN_NEW = '➕ Подписка'
 BTN_LIST = '📋 Мои подписки'
 
-apihelper.ENABLE_MIDDLEWARE = True
-bot = telebot.TeleBot(TOKEN)
-store = Store()
 # chat_id -> movies offered on the movie step (callback data carries only an index)
 movie_choices: dict[int, list[str]] = {}
 
 
 # ---- helpers ----
-
-def send(chat_ids: list[int], text: str, kb=None) -> None:
-    for chat_id in chat_ids:
-        try:
-            bot.send_message(chat_id, text, parse_mode='HTML', reply_markup=kb,
-                             link_preview_options=types.LinkPreviewOptions(is_disabled=True))
-        except Exception as e:
-            print(f'telegram error for {chat_id}: {e}', flush=True)
-
-
-checker = Checker(store, send, CHECK_INTERVAL)
-
-
-def show(chat_id: int, text: str, kb: types.InlineKeyboardMarkup | None, message_id: int | None = None) -> None:
-    """Edit the flow message in place, or send a new one."""
-    if message_id:
-        try:
-            bot.edit_message_text(text, chat_id, message_id, parse_mode='HTML', reply_markup=kb,
-                                  link_preview_options=types.LinkPreviewOptions(is_disabled=True))
-            return
-        except apihelper.ApiTelegramException as e:
-            if 'message is not modified' in str(e):
-                return
-            print(f'edit failed, sending new message: {e}', flush=True)
-    send([chat_id], text, kb)
-
-
-def button(text: str, data: str) -> types.InlineKeyboardButton:
-    return types.InlineKeyboardButton(text, callback_data=data)
-
-
-def allowed(chat: types.Chat, user: types.User) -> bool:
-    if chat.type != 'private':  # group chats are not supported for now
-        try:
-            bot.leave_chat(chat.id)
-        except Exception:
-            pass
-        return False
-    if user.id in ALLOWED_USERS:
-        return True
-    bot.send_message(chat.id, f'Нет доступа. Твой id: {user.id}')
-    return False
-
 
 def parse_date(text: str) -> date | None:
     text = text.strip()
@@ -115,6 +69,18 @@ def clean_movie(name: str) -> str:
     return re.sub(r'\s*\([A-Za-z]{2,4}\)\s*$', '', name).strip()
 
 
+def site_button(site: str) -> str:
+    title = get_site(site).TITLE
+    return f'⚠️ {title}' if checker.site_status(site) in ('auto_off', 'failing') else title
+
+
+SITE_STATUS = {
+    'off': '⏸ сайт отключён, подписка на паузе',
+    'auto_off': '🔴 сайт не отвечает, проверяю раз в 6 ч',
+    'failing': '⚠️ сайт не отвечает',
+}
+
+
 # ---- screens ----
 
 def screen_menu(chat_id: int, message_id: int | None = None) -> None:
@@ -122,14 +88,16 @@ def screen_menu(chat_id: int, message_id: int | None = None) -> None:
     kb = types.InlineKeyboardMarkup()
     kb.row(button('➕ Новая подписка', 'new'))
     kb.row(button(f'📋 Мои подписки ({count})', 'list'), button('❓ Как это работает', 'help'))
+    if is_admin(chat_id):  # private chats only: chat id == user id
+        kb.row(button('🛠 Админка', 'adm:home'))
     show(chat_id, '🎟 <b>Ловлю билеты</b>\nНапишу, как только на выбранную дату появятся сеансы.', kb, message_id)
 
 
 def screen_sites(chat_id: int, message_id: int | None = None) -> None:
     kb = types.InlineKeyboardMarkup()
-    names = site_names()
+    names = [n for n in site_names() if checker.site_status(n) != 'off']
     for i in range(0, len(names), 2):
-        kb.row(*[button(get_site(n).TITLE, f'site:{n}') for n in names[i:i + 2]])
+        kb.row(*[button(site_button(n), f'site:{n}') for n in names[i:i + 2]])
     kb.row(button('✖ Отмена', 'menu'))
     show(chat_id, '<b>Новая подписка</b> · шаг 1 из 3\nГде ловим?', kb, message_id)
 
@@ -217,8 +185,9 @@ def screen_list(chat_id: int, message_id: int | None = None) -> None:
 
     items = []
     for w in watches:
-        if w.site in checker.failing_sites:
-            status = '⚠️ сайт не отвечает'
+        site_status = checker.site_status(w.site)
+        if site_status in SITE_STATUS:
+            status = SITE_STATUS[site_status]
         elif w.blocked_by:
             status = f'⏸ жду продажу на {day_label(w.blocked_by)}'
         elif not w.last_check:
@@ -325,6 +294,9 @@ def cmd_watch(message: types.Message) -> None:
     if site not in site_names():
         send([message.chat.id], f'Не знаю сайт <b>{escape(site)}</b>. Есть: {", ".join(site_names())}')
         return
+    if checker.site_status(site) == 'off':
+        send([message.chat.id], f'<b>{escape(get_site(site).TITLE)}</b> временно отключён.')
+        return
     if not get_site(site).NEEDS_DATE:
         subscribe(message.chat.id, site, None, ' '.join(args[1:]))
         return
@@ -348,6 +320,10 @@ def cmd_list(message: types.Message) -> None:
 def on_button(call: types.CallbackQuery) -> None:
     chat_id = call.message.chat.id
     mid = call.message.message_id
+    if call.data == 'req':  # a stranger asks for access
+        request_access(chat_id, call.from_user, mid)
+        bot.answer_callback_query(call.id)
+        return
     if call.data == 'noop' or not allowed(call.message.chat, call.from_user):
         bot.answer_callback_query(call.id)
         return
@@ -366,7 +342,10 @@ def on_button(call: types.CallbackQuery) -> None:
         screen_sites(chat_id, mid)
     elif kind == 'site':
         bot.clear_step_handler_by_chat_id(chat_id)
-        if get_site(rest).NEEDS_DATE:
+        if checker.site_status(rest) == 'off':
+            toast = 'Сайт временно отключён'
+            screen_sites(chat_id, mid)
+        elif get_site(rest).NEEDS_DATE:
             today = date.today()
             screen_calendar(chat_id, rest, today.year, today.month, mid)
         else:
@@ -427,14 +406,23 @@ def on_button(call: types.CallbackQuery) -> None:
 
 
 if __name__ == '__main__':
-    bot.set_my_commands([
+    commands = [
         types.BotCommand('start', 'Меню'),
         types.BotCommand('watch', 'Новая подписка'),
         types.BotCommand('list', 'Мои подписки'),
         types.BotCommand('help', 'Как это работает'),
-    ])
+    ]
+    bot.set_my_commands(commands)
+    for admin_id in ADMIN_IDS:  # only admins see /admin in the menu
+        try:
+            bot.set_my_commands(commands + [types.BotCommand('admin', 'Админка')],
+                                scope=types.BotCommandScopeChat(admin_id))
+        except Exception as e:
+            print(f'cannot set admin commands for {admin_id}: {e}', flush=True)
     threading.Thread(target=checker.run_forever, daemon=True).start()
-    print(f'{datetime.now():%H:%M:%S} bot started: {len(store.all())} watches, users {ALLOWED_USERS}', flush=True)
+    users = len(db.users('allowed'))
+    print(f'{datetime.now():%H:%M:%S} bot started: {len(store.all())} watches, {users} users, '
+          f'admins {ADMIN_IDS}', flush=True)
     try:
         bot.infinity_polling()
     finally:
