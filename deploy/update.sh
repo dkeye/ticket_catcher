@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Pull new commits from origin/master and restart the bot if anything changed.
-# Run by ticket_catcher-update.timer every minute (see deploy/install.sh).
+# Deploy from the laptop: ssh <server> ~/ticket_catcher/deploy/update.sh
+# (or enable ticket_catcher-update.timer to poll GitHub every minute).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

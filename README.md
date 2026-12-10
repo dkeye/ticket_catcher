@@ -83,10 +83,17 @@ user service or a small server.
 
 ## Deploy (server)
 
-The bot runs as a systemd **user** service of a non-root user and updates itself:
-`ticket_catcher-update.timer` runs `deploy/update.sh` every minute, which
-fast-forwards to `origin/master`, reinstalls dependencies if `requirements.txt`
-changed and restarts the bot. So deploying is just `git push`.
+The bot runs as a systemd **user** service of a non-root user. Deploying is one
+command from the laptop after `git push`:
+
+```sh
+ssh dkeye-dk ~/ticket_catcher/deploy/update.sh
+```
+
+It fast-forwards to `origin/master`, reinstalls dependencies if `requirements.txt`
+changed and restarts the bot (does nothing if there are no new commits).
+Auto-update is available but off: `systemctl --user enable --now ticket_catcher-update.timer`
+polls GitHub every minute.
 
 One-time setup:
 

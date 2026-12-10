@@ -12,6 +12,8 @@ test -d .venv || python3 -m venv .venv
 mkdir -p ~/.config/systemd/user
 cp deploy/systemd/*.service deploy/systemd/*.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now ticket_catcher.service ticket_catcher-update.timer
+systemctl --user enable --now ticket_catcher.service
+# Optional auto-update (polls GitHub every minute):
+#   systemctl --user enable --now ticket_catcher-update.timer
 
 systemctl --user --no-pager status ticket_catcher.service | head -5
