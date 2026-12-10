@@ -58,3 +58,10 @@ with posters, subscriptions with toggles. Another frontend over `watcher.Store`:
 - small HTTP API next to the bot (sites, movies on a date, my subscriptions, subscribe/unsubscribe);
 - validate Telegram `initData` on every request;
 - needs public HTTPS hosting (the bot itself can stay on long polling).
+
+## 7. Instant deploy
+
+Now the server polls GitHub every minute (`deploy/update.sh` via a systemd timer).
+For deploy right after `git push`: a GitHub Actions workflow that SSHes to the
+server with a key restricted in `authorized_keys` to `command="…/deploy/update.sh"`
+(the key can do nothing but run the update).
