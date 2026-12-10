@@ -1,0 +1,7 @@
+[Unit]
+Description=Pull ticket_catcher from GitHub and restart the bot if it changed
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/ticket_catcher
+ExecStart=%h/ticket_catcher/deploy/update.sh

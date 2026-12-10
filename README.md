@@ -81,6 +81,38 @@ user service or a small server.
 | `ALLOWED_USERS` | Comma-separated Telegram user ids allowed to use the bot |
 | `CHECK_INTERVAL` | Default seconds between checks, for sites without their own (180) |
 
+## Deploy (server)
+
+The bot runs as a systemd **user** service of a non-root user and updates itself:
+`ticket_catcher-update.timer` runs `deploy/update.sh` every minute, which
+fast-forwards to `origin/master`, reinstalls dependencies if `requirements.txt`
+changed and restarts the bot. So deploying is just `git push`.
+
+One-time setup:
+
+```sh
+# as root
+apt install git python3-venv
+loginctl enable-linger <user>            # user services run without a login session
+
+# as <user>, with a read-only deploy key for the repo
+git clone git@github.com:dkeye/ticket_catcher.git ~/ticket_catcher
+cd ~/ticket_catcher
+cp .env.example .env                     # fill TELEGRAM_TOKEN, ALLOWED_USERS
+deploy/install.sh
+```
+
+Useful commands:
+
+```sh
+systemctl --user status ticket_catcher            # is it running
+journalctl --user -u ticket_catcher -f            # bot log
+journalctl --user -u ticket_catcher-update        # deploy history
+systemctl --user restart ticket_catcher           # manual restart
+```
+
+Only one instance may poll Telegram with a token: stop any local copy first.
+
 ## Supported sites
 
 | Name | Site | Source |

@@ -1,0 +1,13 @@
+[Unit]
+Description=ticket_catcher Telegram bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/ticket_catcher
+ExecStart=%h/ticket_catcher/.venv/bin/python -u main.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
