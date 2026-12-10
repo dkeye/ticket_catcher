@@ -129,12 +129,15 @@ class Store:
 class Checker:
     TICK = 5  # seconds between scheduler wake-ups
     JITTER = 0.1  # ±10% so requests do not hit the site on an exact timer
+    FAIL_ALERT_AFTER = 15 * 60  # seconds a site must keep failing before users are warned
 
     def __init__(self, store: Store, send: Sender, interval: int):
         self.store = store
         self.send = send
         self.default_interval = interval  # for sites without their own CHECK_INTERVAL
-        self.failing_sites: set[str] = set()
+        self.failing_sites: set[str] = set()  # sites users were warned about
+        self.fail_counts: dict[str, int] = defaultdict(int)  # consecutive failed checks
+        self.failing_since: dict[str, float] = {}  # site -> time.monotonic() of the first failure
         self.open_dates: dict[str, set[str]] = {}  # site -> dates seen on sale last time
         self.next_check: dict[str, float] = {}  # site -> time.monotonic() of the next fetch
         self.wake = threading.Event()
@@ -168,11 +171,16 @@ class Checker:
             try:
                 sessions, checked = self.fetch_open_dates(site, dates)
             except Exception as e:
-                print(f'[{site}] ERROR: {e}')
-                if site not in self.failing_sites:
+                self.fail_counts[site] += 1
+                self.failing_since.setdefault(site, now)
+                print(f'[{site}] ERROR ({self.fail_counts[site]} in a row): {e}')
+                failing_long = now - self.failing_since[site] >= self.FAIL_ALERT_AFTER
+                if failing_long and site not in self.failing_sites:
                     self.failing_sites.add(site)
                     self.send(subscribers, f'⚠️ <b>{escape(get_site(site).TITLE)}</b>: ошибка проверки\n<code>{escape(str(e)[:300])}</code>')
                 continue
+            self.fail_counts.pop(site, None)
+            self.failing_since.pop(site, None)
             if site in self.failing_sites:
                 self.failing_sites.discard(site)
                 self.send(subscribers, f'✅ <b>{escape(get_site(site).TITLE)}</b>: сайт снова отвечает')

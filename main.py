@@ -19,7 +19,7 @@ from watcher import WEEKDAYS, Checker, Store
 
 HELP = (
     '<b>Как это работает</b>\n\n'
-    'Выбираешь кинотеатр, дату и фильм — я проверяю сайт раз в минуту '
+    'Выбираешь кинотеатр, дату и фильм — я проверяю сайт раз в 10 минут (каток — раз в минуту) '
     'и пишу, как только появятся сеансы. Время сеанса в сообщении — ссылка на покупку.\n\n'
     'Фильма ещё нет в расписании (премьера)? На шаге «Фильм» нажми «✏️ Написать название» '
     'и введи часть названия, лучше по-английски (avengers) — так он находится на всех сайтах.\n\n'
@@ -176,6 +176,7 @@ def screen_movies(chat_id: int, site: str, iso: str | None, message_id: int | No
     show(chat_id, f'<b>Новая подписка</b> · шаг 3 из 3\n{title}\n\n⏳ Смотрю расписание…', None, message_id)
 
     counts: dict[str, int] = {}
+    failed = False
     try:
         for s in get_site(site).fetch([iso] if iso else []):
             if s.date is None or s.date == iso:
@@ -183,6 +184,7 @@ def screen_movies(chat_id: int, site: str, iso: str | None, message_id: int | No
                 counts[name] = counts.get(name, 0) + 1
     except Exception as e:
         print(f'movie list for {site} {iso} failed: {e}', flush=True)
+        failed = True
     movies = sorted(counts, key=lambda m: (-counts[m], m))[:MAX_MOVIE_BUTTONS]
     movie_choices[chat_id] = movies
 
@@ -194,7 +196,10 @@ def screen_movies(chat_id: int, site: str, iso: str | None, message_id: int | No
     back = f'site:{site}' if iso else 'new'
     kb.row(button('◀ Назад', back), button('✖ Отмена', 'menu'))
 
-    if movies:
+    if failed:
+        hint = ('⚠️ Не удалось загрузить расписание: сайт не ответил. Можно вернуться и попробовать ещё раз, '
+                'или ловить любой сеанс / написать название фильма.')
+    elif movies:
         hint = 'Какой фильм ловим? Ниже то, что уже есть в расписании (число — сеансы).'
     else:
         hint = ('Расписания на эту дату ещё нет. Ловить любой сеанс, '

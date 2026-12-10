@@ -79,7 +79,7 @@ user service or a small server.
 |---|---|
 | `TELEGRAM_TOKEN` | Bot token from BotFather |
 | `ALLOWED_USERS` | Comma-separated Telegram user ids allowed to use the bot |
-| `CHECK_INTERVAL` | Default seconds between checks, for sites without their own (180) |
+| `CHECK_INTERVAL` | Default seconds between checks, for sites without their own (600) |
 
 ## Deploy (server)
 
@@ -142,7 +142,7 @@ from sites import Session
 
 TITLE = 'My cinema'      # shown on the button
 NEEDS_DATE = True        # False if the site has no dates to pick
-CHECK_INTERVAL = 180     # seconds between checks (optional, default from .env)
+CHECK_INTERVAL = 600     # seconds between checks (optional, default from .env)
 
 def fetch(dates: list[str]) -> list[Session]:
     """All bookable sessions for the requested dates (YYYY-MM-DD).
@@ -154,3 +154,21 @@ def fetch(dates: list[str]) -> list[Session]:
 unique id, `title` holds every known name of the movie (used by the movie filter),
 `movie`/`time`/`place`/`details` are shown in the alert, `url` is the buy link
 (the session time becomes a link).
+
+For a new site add its saved page to `tests/record_fixtures.py` and a parser test
+to `tests/test_sites.py`.
+
+## Tests
+
+```sh
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest                          # offline, about a second
+LIVE=1 .venv/bin/python -m pytest tests/test_live.py -s   # real sites: did a layout change?
+```
+
+Parser tests run against real pages saved in `tests/fixtures/` (gzipped). When a
+site changes its layout and the live test fails, fix the parser and re-record:
+`.venv/bin/python tests/record_fixtures.py moscowcinema`.
+
+A site that fails to answer is reported to subscribers only after it keeps failing
+for 15 minutes (`Checker.FAIL_ALERT_AFTER`): single timeouts are normal.

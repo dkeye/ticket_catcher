@@ -17,7 +17,7 @@ from sites import Session
 
 TITLE = 'Cinema Star (Ереван)'
 NEEDS_DATE = True
-CHECK_INTERVAL = 180  # seconds
+CHECK_INTERVAL = 600  # seconds
 
 BASE_URL = 'https://cinemastar.am/ru'
 HEADERS = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0'}
