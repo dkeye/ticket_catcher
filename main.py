@@ -1,37 +1,59 @@
-"""Telegram bot: manage watches with commands, get notified when tickets appear."""
+"""Telegram bot: subscribe to ticket watches, get notified when sessions appear.
+
+Works in private chats only; access is limited to ALLOWED_USERS.
+"""
+import calendar
 import threading
 from datetime import date, datetime
 
 import telebot
 from telebot import types
 
-from config import CHAT_IDS, CHECK_INTERVAL, TOKEN
+from config import ALLOWED_USERS, CHECK_INTERVAL, TOKEN
 from sites import get_site, site_names
-from watcher import Store, run_forever
+from watcher import Checker, Store
 
 HELP = (
     'Я слежу за сайтами продажи билетов и пишу, когда появляются сеансы.\n\n'
-    '/watch — добавить слежение (выбрать сайт и дату)\n'
+    '/watch — подписаться: выбрать сайт и дату в календаре\n'
     '/watch kinopark 20.01 [фильм] — то же одной строкой\n'
-    '/list — текущие слежения, снять ненужные\n'
+    '/list — мои подписки, отписаться\n'
     '/help — эта справка\n\n'
-    'Дата: 20.01, 20.01.2027 или 2027-01-20. '
+    'Дата текстом: 20.01, 20.01.2027 или 2027-01-20. '
     'Фильм — необязательная часть названия, без него ловлю любой сеанс на дату.'
 )
+MONTHS = ['', 'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
+          'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь']
+MAX_MONTHS_AHEAD = 12
 
 bot = telebot.TeleBot(TOKEN)
 store = Store()
-allowed = set(CHAT_IDS)
 
 
 # ---- helpers ----
 
-def notify(text: str) -> None:
-    for chat_id in CHAT_IDS:
+def send(chat_ids: list[int], text: str) -> None:
+    for chat_id in chat_ids:
         try:
             bot.send_message(chat_id, text)
         except Exception as e:
             print(f'telegram error for {chat_id}: {e}')
+
+
+checker = Checker(store, send, CHECK_INTERVAL)
+
+
+def allowed(chat: types.Chat, user: types.User) -> bool:
+    if chat.type != 'private':  # group chats are not supported for now
+        try:
+            bot.leave_chat(chat.id)
+        except Exception:
+            pass
+        return False
+    if user.id in ALLOWED_USERS:
+        return True
+    bot.send_message(chat.id, f'Нет доступа. Твой id: {user.id}')
+    return False
 
 
 def parse_date(text: str) -> date | None:
@@ -51,32 +73,78 @@ def parse_date(text: str) -> date | None:
     return None
 
 
-def create_watch(chat_id: int, site: str, day: date | None, movie: str = '') -> None:
+def subscribe(chat_id: int, site: str, day: date | None, movie: str = '') -> None:
     if day and day < date.today():
         bot.send_message(chat_id, 'Эта дата уже прошла.')
         return
-    w = store.add(site, day.isoformat() if day else None, movie)
-    notify(f'👀 Слежу: {w.title()}')
+    w, status = store.subscribe(chat_id, site, day.isoformat() if day else None, movie)
+    if status == 'already':
+        bot.send_message(chat_id, f'Ты уже подписан: {w.title()}')
+        return
+    bot.send_message(chat_id, f'👀 Слежу: {w.title()}')
+    if status == 'created':
+        checker.wake.set()  # check right away
+    elif w.found:  # joined an existing watch: show what is already on sale
+        lines = [f'🎟 Уже в продаже: {w.title()} ({len(w.found)})']
+        lines += [f'- {t}' for t in w.found.values()]
+        bot.send_message(chat_id, '\n'.join(lines))
 
 
-def is_allowed(message: types.Message) -> bool:
-    if str(message.chat.id) in allowed:
-        return True
-    bot.send_message(message.chat.id, f'Нет доступа. Твой chat id: {message.chat.id}')
-    return False
+def calendar_keyboard(site: str, year: int, month: int) -> types.InlineKeyboardMarkup:
+    today = date.today()
+    kb = types.InlineKeyboardMarkup(row_width=7)
+    noop = 'noop'
+
+    first = (today.year, today.month)
+    last_index = today.year * 12 + today.month - 1 + MAX_MONTHS_AHEAD
+    last = (last_index // 12, last_index % 12 + 1)
+    prev_month = (year - 1, 12) if month == 1 else (year, month - 1)
+    next_month = (year + 1, 1) if month == 12 else (year, month + 1)
+
+    def nav(target: tuple[int, int], label: str, enabled: bool) -> types.InlineKeyboardButton:
+        data = f'cal:{site}:{target[0]}-{target[1]:02d}' if enabled else noop
+        return types.InlineKeyboardButton(label if enabled else ' ', callback_data=data)
+
+    kb.row(
+        nav(prev_month, '◀', (year, month) > first),
+        types.InlineKeyboardButton(f'{MONTHS[month]} {year}', callback_data=noop),
+        nav(next_month, '▶', (year, month) < last),
+    )
+    kb.row(*[types.InlineKeyboardButton(d, callback_data=noop) for d in ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']])
+    for week in calendar.monthcalendar(year, month):
+        buttons = []
+        for day in week:
+            if day == 0:
+                buttons.append(types.InlineKeyboardButton(' ', callback_data=noop))
+                continue
+            d = date(year, month, day)
+            if d < today:
+                buttons.append(types.InlineKeyboardButton('·', callback_data=noop))
+            else:
+                buttons.append(types.InlineKeyboardButton(str(day), callback_data=f'day:{site}:{d.isoformat()}'))
+        kb.row(*buttons)
+    return kb
+
+
+# ---- group chats: leave right away ----
+
+@bot.my_chat_member_handler()
+def on_membership(update: types.ChatMemberUpdated) -> None:
+    if update.chat.type != 'private' and update.new_chat_member.status in ('member', 'administrator'):
+        bot.leave_chat(update.chat.id)
 
 
 # ---- commands ----
 
 @bot.message_handler(commands=['start', 'help'])
 def cmd_help(message: types.Message) -> None:
-    if is_allowed(message):
+    if allowed(message.chat, message.from_user):
         bot.send_message(message.chat.id, HELP)
 
 
 @bot.message_handler(commands=['watch'])
 def cmd_watch(message: types.Message) -> None:
-    if not is_allowed(message):
+    if not allowed(message.chat, message.from_user):
         return
     args = message.text.split(maxsplit=3)[1:]
 
@@ -91,82 +159,92 @@ def cmd_watch(message: types.Message) -> None:
     if site not in site_names():
         bot.send_message(message.chat.id, f'Не знаю сайт {site}. Есть: {", ".join(site_names())}')
         return
-    day = None
-    movie = ''
-    if get_site(site).NEEDS_DATE:
-        day = parse_date(args[1]) if len(args) > 1 else None
-        if not day:
-            bot.send_message(message.chat.id, 'Нужна дата: /watch kinopark 20.01 [фильм]')
-            return
-        movie = args[2] if len(args) > 2 else ''
-    else:
-        movie = ' '.join(args[1:])
-    create_watch(message.chat.id, site, day, movie)
-
-
-@bot.callback_query_handler(func=lambda c: c.data.startswith('site:'))
-def on_site(call: types.CallbackQuery) -> None:
-    bot.answer_callback_query(call.id)
-    site = call.data.split(':', 1)[1]
-    chat_id = call.message.chat.id
-    bot.edit_message_text(f'Сайт: {get_site(site).TITLE}', chat_id, call.message.message_id)
     if not get_site(site).NEEDS_DATE:
-        create_watch(chat_id, site, None)
+        subscribe(message.chat.id, site, None, ' '.join(args[1:]))
         return
-    msg = bot.send_message(chat_id, 'На какую дату? Например 20.01 или 20.01.2027')
-    bot.register_next_step_handler(msg, on_date, site)
-
-
-def on_date(message: types.Message, site: str) -> None:
-    if message.text and message.text.startswith('/'):
-        bot.process_new_messages([message])  # user switched to another command
-        return
-    day = parse_date(message.text or '')
+    day = parse_date(args[1]) if len(args) > 1 else None
     if not day:
-        msg = bot.send_message(message.chat.id, 'Не понял дату. Формат: 20.01, 20.01.2027 или 2027-01-20')
-        bot.register_next_step_handler(msg, on_date, site)
+        bot.send_message(message.chat.id, 'Нужна дата: /watch kinopark 20.01 [фильм]')
         return
-    create_watch(message.chat.id, site, day)
+    subscribe(message.chat.id, site, day, args[2] if len(args) > 2 else '')
 
 
 @bot.message_handler(commands=['list', 'stop'])
 def cmd_list(message: types.Message) -> None:
-    if not is_allowed(message):
+    if not allowed(message.chat, message.from_user):
         return
-    watches = store.all()
+    watches = store.for_chat(message.chat.id)
     if not watches:
-        bot.send_message(message.chat.id, 'Слежений нет. Добавить: /watch')
+        bot.send_message(message.chat.id, 'Подписок нет. Добавить: /watch')
         return
     kb = types.InlineKeyboardMarkup()
     lines = []
     for i, w in enumerate(watches, 1):
-        status = '⚠️ ошибка' if w.failing else f'найдено {w.last_found}'
-        checked = f', проверено {w.last_check}' if w.last_check else ', ещё не проверялось'
-        lines.append(f'{i}. {w.title()} — {status}{checked}')
-        kb.add(types.InlineKeyboardButton(f'❌ Снять {i}', callback_data=f'del:{w.id}'))
+        if w.site in checker.failing_sites:
+            status = '⚠️ сайт не отвечает'
+        elif w.last_check:
+            status = f'найдено {len(w.found)}, проверено {w.last_check}'
+        else:
+            status = 'ещё не проверялось'
+        others = len(w.subscribers) - 1
+        lines.append(f'{i}. {w.title()} — {status}' + (f' (ещё подписчиков: {others})' if others else ''))
+        kb.add(types.InlineKeyboardButton(f'❌ Отписаться {i}', callback_data=f'del:{w.id}'))
     bot.send_message(message.chat.id, '\n'.join(lines), reply_markup=kb)
 
 
-@bot.callback_query_handler(func=lambda c: c.data.startswith('del:'))
-def on_delete(call: types.CallbackQuery) -> None:
-    if str(call.message.chat.id) not in allowed:
+# ---- inline buttons ----
+
+@bot.callback_query_handler(func=lambda c: True)
+def on_button(call: types.CallbackQuery) -> None:
+    chat_id = call.message.chat.id
+    if call.data == 'noop' or not allowed(call.message.chat, call.from_user):
+        bot.answer_callback_query(call.id)
         return
-    w = store.remove(call.data.split(':', 1)[1])
-    bot.answer_callback_query(call.id, 'Снято' if w else 'Уже снято')
-    if w:
-        notify(f'🛑 Больше не слежу: {w.title()}')
+    kind, _, rest = call.data.partition(':')
+
+    if kind == 'site':
+        bot.answer_callback_query(call.id)
+        site = rest
+        if not get_site(site).NEEDS_DATE:
+            bot.edit_message_text(f'Сайт: {get_site(site).TITLE}', chat_id, call.message.message_id)
+            subscribe(chat_id, site, None)
+            return
+        today = date.today()
+        bot.edit_message_text(f'{get_site(site).TITLE}: выбери дату', chat_id, call.message.message_id,
+                              reply_markup=calendar_keyboard(site, today.year, today.month))
+
+    elif kind == 'cal':
+        bot.answer_callback_query(call.id)
+        site, _, ym = rest.partition(':')
+        year, month = map(int, ym.split('-'))
+        bot.edit_message_reply_markup(chat_id, call.message.message_id,
+                                      reply_markup=calendar_keyboard(site, year, month))
+
+    elif kind == 'day':
+        bot.answer_callback_query(call.id)
+        site, _, iso = rest.partition(':')
+        day = date.fromisoformat(iso)
+        bot.edit_message_text(f'{get_site(site).TITLE}: {day:%d.%m.%Y}', chat_id, call.message.message_id)
+        subscribe(chat_id, site, day)
+
+    elif kind == 'del':
+        w = store.unsubscribe(rest, chat_id)
+        bot.answer_callback_query(call.id, 'Отписан' if w else 'Уже отписан')
+        if w:
+            bot.send_message(chat_id, f'🛑 Отписал: {w.title()}')
 
 
 if __name__ == '__main__':
     bot.set_my_commands([
-        types.BotCommand('watch', 'Добавить слежение'),
-        types.BotCommand('list', 'Текущие слежения'),
+        types.BotCommand('watch', 'Подписаться на слежение'),
+        types.BotCommand('list', 'Мои подписки'),
         types.BotCommand('help', 'Справка'),
     ])
-    threading.Thread(target=run_forever, args=(store, notify, CHECK_INTERVAL), daemon=True).start()
-    titles = ', '.join(w.title() for w in store.all()) or 'слежений нет, добавь через /watch'
-    notify(f'▶ Бот запущен. {titles}')
+    threading.Thread(target=checker.run_forever, daemon=True).start()
+    for user_id in ALLOWED_USERS:
+        titles = ', '.join(w.title() for w in store.for_chat(user_id)) or 'подписок нет, добавь через /watch'
+        send([user_id], f'▶ Бот запущен. Твои подписки: {titles}')
     try:
         bot.infinity_polling()
     finally:
-        notify('⏹ Бот выключен')
+        send(ALLOWED_USERS, '⏹ Бот выключен')

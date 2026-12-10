@@ -2,13 +2,14 @@
 
 The schedule is not served by a public JSON endpoint: the Next.js home page
 embeds it server-side as `{"schedules":[{"Date":"DD-MM-YYYY","Movie":[...]}]}`.
-A date shows up there once sessions for it go on sale.
+A date shows up there once sessions for it go on sale. One page = all dates.
 """
-
 import json
-from datetime import date as date_cls
+from datetime import datetime
 
 import requests
+
+from sites import Session
 
 TITLE = 'Kinopark (Ереван)'
 NEEDS_DATE = True
@@ -18,7 +19,7 @@ HEADERS = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/201001
 MARKER = '{"schedules":'
 
 
-def check(date: str | None, movie: str = '') -> dict[str, str]:
+def fetch(dates: list[str]) -> list[Session]:
     r = requests.get(PAGE_URL, headers=HEADERS, timeout=20)
     r.raise_for_status()
     html = r.text.replace('\\"', '"')
@@ -28,18 +29,15 @@ def check(date: str | None, movie: str = '') -> dict[str, str]:
         raise ValueError('schedules block not found on page: site layout changed?')
     schedules, _ = json.JSONDecoder().raw_decode(html[start:])
 
-    wanted = date_cls.fromisoformat(date).strftime('%d-%m-%Y')
-    found = {}
+    sessions = []
     for day in schedules['schedules']:
-        if day['Date'] != wanted:
+        iso = datetime.strptime(day['Date'], '%d-%m-%Y').date().isoformat()
+        if iso not in dates:
             continue
         for s in day['Movie']:
             name = s['MovieName'].get('en') or s['MovieName'].get('am', '?')
-            if movie and movie.lower() not in name.lower():
-                continue
             attrs = ', '.join(s.get('SessionAttributeNames') or [])
-            found[s['SessionId']] = (
-                f"{s['Time']} {name} ({attrs}), {s['ScreenName']}, "
-                f"{s['TicketPrice']} AMD, мест: {s['SeatsAvailable']}"
-            )
-    return found
+            text = (f"{s['Time']} {name} ({attrs}), {s['ScreenName']}, "
+                    f"{s['TicketPrice']} AMD, мест: {s['SeatsAvailable']}")
+            sessions.append(Session(key=str(s['SessionId']), date=iso, title=name, text=text))
+    return sessions
