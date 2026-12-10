@@ -4,17 +4,21 @@ The schedule is not served by a public JSON endpoint: the Next.js home page
 embeds it server-side as `{"schedules":[{"Date":"DD-MM-YYYY","Movie":[...]}]}`.
 A date shows up there once sessions for it go on sale.
 """
+
 import json
 from datetime import date as date_cls
 
 import requests
+
+TITLE = 'Kinopark (Ереван)'
+NEEDS_DATE = True
 
 PAGE_URL = 'https://kinopark.am/en'
 HEADERS = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0'}
 MARKER = '{"schedules":'
 
 
-def check(date: str, movie: str = '') -> dict[str, str]:
+def check(date: str | None, movie: str = '') -> dict[str, str]:
     r = requests.get(PAGE_URL, headers=HEADERS, timeout=20)
     r.raise_for_status()
     html = r.text.replace('\\"', '"')

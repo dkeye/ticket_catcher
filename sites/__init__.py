@@ -1,11 +1,20 @@
 """Site checkers.
 
-Each module exposes `check(date: str, movie: str) -> dict[str, str]`:
-returns {unique_key: human readable line} for every bookable item on `date`
-(YYYY-MM-DD). An empty dict means "nothing yet". Raise on any failure.
+Each module in this package exposes:
+  TITLE: str        -- human readable name shown in the bot
+  NEEDS_DATE: bool  -- whether the user must pick a date
+  check(date: str | None, movie: str) -> dict[str, str]
+      {unique_key: text line} for every bookable item on `date` (YYYY-MM-DD).
+      Empty dict means "nothing yet". Raise on any failure.
+New modules are picked up automatically.
 """
 import importlib
+import pkgutil
 
 
-def get_checker(name: str):
-    return importlib.import_module(f'sites.{name}').check
+def site_names() -> list[str]:
+    return sorted(m.name for m in pkgutil.iter_modules(__path__))
+
+
+def get_site(name: str):
+    return importlib.import_module(f'{__name__}.{name}')

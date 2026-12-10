@@ -1,7 +1,11 @@
 """https://bilet.katok.fanzilla.app — skating rink sessions (GraphQL API)."""
+
 from datetime import datetime, timedelta, timezone
 
 import requests
+
+TITLE = 'Каток (fanzilla)'
+NEEDS_DATE = True
 
 API_URL = 'https://api.katok.fanzilla.app/graphql'
 VENUE_TZ = timezone(timedelta(hours=3))  # Moscow
@@ -30,7 +34,7 @@ def _utc(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
 
-def check(date: str, movie: str = '') -> dict[str, str]:
+def check(date: str | None, movie: str = '') -> dict[str, str]:
     day_start = datetime.fromisoformat(date).replace(tzinfo=VENUE_TZ)
     day_end = day_start + timedelta(days=1) - timedelta(milliseconds=1)
     payload = {
