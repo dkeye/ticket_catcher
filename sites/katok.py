@@ -10,8 +10,10 @@ from sites import Session
 
 TITLE = 'Каток (fanzilla)'
 NEEDS_DATE = True
+CHECK_INTERVAL = 60  # seconds: slots sell out fast
 
 API_URL = 'https://api.katok.fanzilla.app/graphql'
+BUY_URL = 'https://bilet.katok.fanzilla.app/'
 VENUE_TZ = timezone(timedelta(hours=3))  # Moscow
 PAGE_SIZE = 50
 
@@ -80,11 +82,12 @@ def fetch(dates: list[str]) -> list[Session]:
         start = _local(e['startTime'])
         end = _local(e['endTime'])
         if start is None:  # unknown time format: can't tell the day, show it anyway
-            sessions.append(Session(key=e['id'], date=None, title='', text=f"{e['startTime']} → {e['endTime']}"))
+            sessions.append(Session(key=e['id'], date=None, title='', movie='Каток',
+                                    time=f"{e['startTime']} → {e['endTime']}", url=BUY_URL))
             continue
         day = start.date().isoformat()
         if day not in dates:
             continue
         text = f"{start:%H:%M}–{end:%H:%M}" if end else f"{start:%H:%M}"
-        sessions.append(Session(key=e['id'], date=day, title='', text=text))
+        sessions.append(Session(key=e['id'], date=day, title='', movie='Каток', time=text, url=BUY_URL))
     return sessions

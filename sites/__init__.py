@@ -18,8 +18,12 @@ from dataclasses import dataclass
 class Session:
     key: str            # unique and stable id of the session
     date: str | None    # YYYY-MM-DD in venue local time
-    title: str          # movie / event name, used by the movie filter
-    text: str           # line shown in the alert
+    title: str          # all known names of the movie/event, used by the movie filter
+    movie: str          # name shown in the alert
+    time: str           # HH:MM (or a range)
+    place: str = ''     # cinema / branch, if the site has several
+    details: str = ''   # hall, format, price, ...
+    url: str = ''       # where to buy
 
 
 def site_names() -> list[str]:

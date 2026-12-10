@@ -15,6 +15,7 @@ from sites import Session
 
 TITLE = 'Москва (Ереван)'
 NEEDS_DATE = True
+CHECK_INTERVAL = 180  # seconds
 
 PAGE_URL = 'https://kinomoscow.am/ru'
 HEADERS = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0'}
@@ -74,6 +75,9 @@ def fetch(dates: list[str]) -> list[Session]:
                 key=link.group(1),
                 date=day,
                 title=f"{name} {movie.group(1).replace('-', ' ')}",
-                text=f"{cell('time').split(' ')[0]} {name}, {cell('hall')}, {cell('lang')}, {cell('price')}",
+                movie=name,
+                time=cell('time').split(' ')[0],
+                details=' · '.join(x for x in [cell('hall'), cell('lang'), cell('price')] if x),
+                url=f'https://kinomoscow.am/ru/halls/{link.group(1)}',
             ))
     return sessions

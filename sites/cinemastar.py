@@ -17,6 +17,7 @@ from sites import Session
 
 TITLE = 'Cinema Star (Ереван)'
 NEEDS_DATE = True
+CHECK_INTERVAL = 180  # seconds
 
 BASE_URL = 'https://cinemastar.am/ru'
 HEADERS = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0'}
@@ -32,7 +33,7 @@ def _parse_rows(component_html: str, cinema_name: str, day: str) -> list[Session
     for row in re.findall(r'<tr.*?</tr>', component_html, flags=re.S):
         row = re.sub(r'<svg.*?</svg>', '', row, flags=re.S)
         name = re.search(r'<h2[^>]*>(.*?)</h2>', row, flags=re.S)
-        pay = re.search(r'href="https://pay\.cinemastar\.am/(\d+)', row)
+        pay = re.search(r'href="(https://pay\.cinemastar\.am/(\d+)[^"]*)"', row)
         if not name or not pay:
             continue
         name = _text(name.group(1))
@@ -43,10 +44,14 @@ def _parse_rows(component_html: str, cinema_name: str, day: str) -> list[Session
         fmt = cells[1] if len(cells) > 1 else ''
         price = cells[2] if len(cells) > 2 else ''
         sessions.append(Session(
-            key=f'{cinema_name}:{pay.group(1)}',
+            key=f'{cinema_name}:{pay.group(2)}',
             date=day,
             title=f"{name} {slug.group(1).replace('-', ' ') if slug else ''}",
-            text=f"{time.group(0) if time else '?'} {name}, {cinema_name}, {hall}, {fmt.upper()}, {price}",
+            movie=name,
+            time=time.group(0) if time else '?',
+            place=cinema_name,
+            details=' · '.join(x for x in [hall, fmt.upper(), price] if x),
+            url=html.unescape(pay.group(1)),
         ))
     return sessions
 

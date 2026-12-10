@@ -8,13 +8,29 @@ the chosen day go on sale (premieres, skating rink slots, etc.).
 The bot works in private chats only and answers only users from `ALLOWED_USERS`
 (others get "no access" with their id; the bot leaves any group it is added to).
 
+`/start` opens the menu; two buttons stay at the bottom of the chat:
+**➕ Подписка** and **📋 Мои подписки**. Every flow lives in one message that is
+edited in place:
+
+1. **Site** — pick a cinema.
+2. **Date** — pick a day in the calendar.
+3. **Movie** — buttons with the movies already in the schedule for that day
+   (language versions like (RUS)/(ARM) are merged), **🎬 Любой фильм**, or
+   **✏️ Написать название** for a premiere that is not on the site yet.
+
+**📋 Мои подписки** shows each subscription with its status (on sale / waiting /
+waiting for an earlier date to open / site down), ❌ to unsubscribe and
+**🗑 Отписаться от всего**.
+
+Alerts group sessions by movie and cinema; each session time is a link to buy.
+
 | Command | What it does |
 |---|---|
-| `/watch` | Subscribe: pick a site with a button, then a day in the calendar |
-| `/watch kinopark 20.01` | Same in one line |
-| `/watch kinopark 20.01 Avengers` | Only sessions whose title contains "Avengers" |
-| `/list` | Your subscriptions: last check, sessions found, ❌ button to unsubscribe |
-| `/help` | Short help |
+| `/start` | Menu |
+| `/watch` | New subscription (same as the button) |
+| `/watch kinopark 20.01 avengers` | Subscribe in one line, movie is optional |
+| `/list` | My subscriptions |
+| `/help` | How it works |
 
 Text dates: `20.01` (nearest upcoming 20 January), `20.01.2027` or `2027-01-20`.
 Without a movie name any session on that date triggers the alert. Use the English
@@ -34,8 +50,9 @@ What a subscriber gets:
 
 All allowed users get ▶ / ⏹ when the bot starts or stops.
 
-Each site is fetched once per check cycle for all its watches, and a new watch
-is checked immediately. Sales are assumed to open in date order: the bot checks
+Each site is fetched once per check for all its watches, on its own schedule
+(`CHECK_INTERVAL` in the site module, ±10% jitter): cinemas every 3 minutes,
+the skating rink every minute. A new watch is checked immediately. Sales are assumed to open in date order: the bot checks
 dates already on sale plus the nearest future date that is not; later dates wait
 (`/list` shows "жду, пока откроется продажа на …") and are checked in the same
 cycle as soon as that date opens. Watches are stored in `watches.json` and survive restarts.
@@ -62,7 +79,7 @@ user service or a small server.
 |---|---|
 | `TELEGRAM_TOKEN` | Bot token from BotFather |
 | `ALLOWED_USERS` | Comma-separated Telegram user ids allowed to use the bot |
-| `CHECK_INTERVAL` | Seconds between checks, default 60 |
+| `CHECK_INTERVAL` | Default seconds between checks, for sites without their own (180) |
 
 ## Supported sites
 
@@ -86,6 +103,7 @@ from sites import Session
 
 TITLE = 'My cinema'      # shown on the button
 NEEDS_DATE = True        # False if the site has no dates to pick
+CHECK_INTERVAL = 180     # seconds between checks (optional, default from .env)
 
 def fetch(dates: list[str]) -> list[Session]:
     """All bookable sessions for the requested dates (YYYY-MM-DD).
@@ -93,5 +111,7 @@ def fetch(dates: list[str]) -> list[Session]:
     as possible. Return [] if nothing yet, raise on any error."""
 ```
 
-`Session(key, date, title, text)`: `key` is a stable unique id, `title` is used by
-the movie filter, `text` is the line shown in the alert.
+`Session(key, date, title, movie, time, place, details, url)`: `key` is a stable
+unique id, `title` holds every known name of the movie (used by the movie filter),
+`movie`/`time`/`place`/`details` are shown in the alert, `url` is the buy link
+(the session time becomes a link).

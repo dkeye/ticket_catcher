@@ -13,6 +13,7 @@ from sites import Session
 
 TITLE = 'Kinopark (Ереван)'
 NEEDS_DATE = True
+CHECK_INTERVAL = 180  # seconds
 
 PAGE_URL = 'https://kinopark.am/en'
 HEADERS = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0'}
@@ -36,9 +37,15 @@ def fetch(dates: list[str]) -> list[Session]:
             continue
         for s in day['Movie']:
             name = s['MovieName'].get('en') or s['MovieName'].get('am', '?')
-            attrs = ', '.join(s.get('SessionAttributeNames') or [])
-            text = (f"{s['Time']} {name} ({attrs}), {s['ScreenName']}, "
-                    f"{s['TicketPrice']} AMD, мест: {s['SeatsAvailable']}")
+            attrs = ', '.join(a for a in s.get('SessionAttributeNames') or [] if a != 'NoPromo')
             all_names = ' '.join(v for v in s['MovieName'].values() if v)  # en + am, for the movie filter
-            sessions.append(Session(key=str(s['SessionId']), date=iso, title=all_names, text=text))
+            sessions.append(Session(
+                key=str(s['SessionId']),
+                date=iso,
+                title=all_names,
+                movie=name,
+                time=s['Time'],
+                details=f"{s['ScreenName']} · {attrs} · {s['TicketPrice']} AMD · мест {s['SeatsAvailable']}",
+                url=f"https://kinopark.am/en/movie/{s['MovieId']}/{s['SessionId']}",
+            ))
     return sessions

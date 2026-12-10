@@ -8,19 +8,25 @@ can't have them either. So each cycle asks only for the dates already open plus
 the first one that is not; watches on later dates wait (`blocked_by`).
 """
 import json
+import random
 import threading
+import time
 import uuid
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
+from html import escape
 from pathlib import Path
 from typing import Callable
 
+from formatting import format_sessions
 from sites import get_site
 
 STORE_PATH = Path(__file__).with_name('watches.json')
 
-# send(chat_ids, text)
+WEEKDAYS = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
+
+# send(chat_ids, html_text)
 Sender = Callable[[list[int], str], None]
 
 
@@ -31,17 +37,27 @@ class Watch:
     date: str | None  # YYYY-MM-DD, None for sites without dates
     movie: str = ''   # lowercase substring of the title, '' = any
     subscribers: list[int] = field(default_factory=list)
-    found: dict[str, str] = field(default_factory=dict)  # last seen sessions: key -> text
+    found: dict[str, dict] = field(default_factory=dict)  # last seen sessions: key -> Session dict
     last_check: str = ''
     blocked_by: str = ''  # earlier date that is not on sale yet, so this one is not checked
 
     def title(self) -> str:
         text = get_site(self.site).TITLE
         if self.date:
-            text += f', {date.fromisoformat(self.date):%d.%m.%Y}'
+            d = date.fromisoformat(self.date)
+            text += f', {WEEKDAYS[d.weekday()]} {d:%d.%m.%Y}'
         if self.movie:
             text += f', «{self.movie}»'
         return text
+
+    def short_title(self) -> str:
+        """Compact form for buttons: 'Cinema Star · пт 18.12 · dune'."""
+        parts = [get_site(self.site).TITLE.split(' (')[0]]
+        if self.date:
+            d = date.fromisoformat(self.date)
+            parts.append(f'{WEEKDAYS[d.weekday()]} {d:%d.%m}')
+        parts.append(self.movie or 'любой фильм')
+        return ' · '.join(parts)
 
 
 class Store:
@@ -52,6 +68,8 @@ class Store:
         if path.exists():
             for raw in json.loads(path.read_text()):
                 w = Watch(**raw)
+                if any(not isinstance(v, dict) for v in w.found.values()):
+                    w.found = {}  # old format (key -> text line)
                 self.watches[w.id] = w
 
     def save(self) -> None:
@@ -87,6 +105,14 @@ class Store:
             self.save()
             return w
 
+    def unsubscribe_all(self, chat_id: int) -> int:
+        """Removes the chat from every watch; returns how many subscriptions it had."""
+        count = 0
+        for w in self.for_chat(chat_id):
+            if self.unsubscribe(w.id, chat_id):
+                count += 1
+        return count
+
     def remove(self, watch_id: str) -> None:
         with self.lock:
             self.watches.pop(watch_id, None)
@@ -101,24 +127,42 @@ class Store:
 
 
 class Checker:
+    TICK = 5  # seconds between scheduler wake-ups
+    JITTER = 0.1  # ±10% so requests do not hit the site on an exact timer
+
     def __init__(self, store: Store, send: Sender, interval: int):
         self.store = store
         self.send = send
-        self.interval = interval
+        self.default_interval = interval  # for sites without their own CHECK_INTERVAL
         self.failing_sites: set[str] = set()
         self.open_dates: dict[str, set[str]] = {}  # site -> dates seen on sale last time
-        self.wake = threading.Event()  # set() to check right now (e.g. a new watch)
+        self.next_check: dict[str, float] = {}  # site -> time.monotonic() of the next fetch
+        self.wake = threading.Event()
 
-    def check_once(self) -> None:
+    def interval(self, site: str) -> int:
+        return getattr(get_site(site), 'CHECK_INTERVAL', self.default_interval)
+
+    def check_now(self, site: str) -> None:
+        """Fetch this site on the next tick (e.g. a new watch), regardless of its schedule."""
+        self.next_check[site] = 0
+        self.wake.set()
+
+    def check_once(self, force: bool = False) -> None:
+        """Check every site whose time has come (all sites if force)."""
+        now = time.monotonic()
         by_site: dict[str, list[Watch]] = defaultdict(list)
         for w in self.store.all():
             if w.date and date.fromisoformat(w.date) < date.today():
                 self.store.remove(w.id)
-                self.send(w.subscribers, f'⌛ {w.title()}: дата прошла, слежение снято')
+                self.send(w.subscribers, f'⌛ {escape(w.title())}: дата прошла, слежение снято')
                 continue
             by_site[w.site].append(w)
 
         for site, watches in by_site.items():
+            if not force and now < self.next_check.get(site, 0):
+                continue
+            interval = self.interval(site)
+            self.next_check[site] = now + interval * random.uniform(1 - self.JITTER, 1 + self.JITTER)
             subscribers = sorted({c for w in watches for c in w.subscribers})
             dates = sorted({w.date for w in watches if w.date})
             try:
@@ -127,11 +171,11 @@ class Checker:
                 print(f'[{site}] ERROR: {e}')
                 if site not in self.failing_sites:
                     self.failing_sites.add(site)
-                    self.send(subscribers, f'⚠️ {get_site(site).TITLE}: ошибка проверки: {str(e)[:300]}')
+                    self.send(subscribers, f'⚠️ <b>{escape(get_site(site).TITLE)}</b>: ошибка проверки\n<code>{escape(str(e)[:300])}</code>')
                 continue
             if site in self.failing_sites:
                 self.failing_sites.discard(site)
-                self.send(subscribers, f'✅ {get_site(site).TITLE}: сайт снова отвечает')
+                self.send(subscribers, f'✅ <b>{escape(get_site(site).TITLE)}</b>: сайт снова отвечает')
 
             for w in watches:
                 if w.date and w.date not in checked:
@@ -139,17 +183,22 @@ class Checker:
                     continue
                 w.blocked_by = ''
                 found = {
-                    s.key: s.text for s in sessions
+                    s.key: asdict(s) for s in sessions
                     if (s.date is None or s.date == w.date) and (not w.movie or w.movie in s.title.lower())
                 }
-                if any(k not in w.found for k in found):
-                    lines = [f'🎟 Билеты появились! {w.title()} ({len(found)})']
-                    lines += [f'- {t}' for t in found.values()]
-                    self.send(w.subscribers, '\n'.join(lines))
+                new_keys = {k for k in found if k not in w.found}
+                if new_keys:
+                    header = f'🎟 <b>Билеты появились!</b>\n{escape(w.title())} · сеансов: {len(found)}'
+                    if w.found:  # some were known before: mark the new ones
+                        header += f', новых: {len(new_keys)}'
+                    else:
+                        new_keys = set()
+                    for message in format_sessions(header, list(found.values()), new_keys):
+                        self.send(w.subscribers, message)
                 # Forget sessions that disappeared, so they are reported again if they come back
                 w.found = found
                 w.last_check = datetime.now().strftime('%d.%m %H:%M:%S')
-                print(f'[{site}] {w.title()}: found={len(found)}')
+                print(f'{datetime.now():%H:%M:%S} [{site}] {w.title()}: found={len(found)}', flush=True)
             self.store.save()
 
     def fetch_open_dates(self, site: str, dates: list[str]) -> tuple[list, list[str]]:
@@ -188,5 +237,5 @@ class Checker:
                 self.check_once()
             except Exception as e:  # never let the loop die
                 print('checker crashed:', e)
-            self.wake.wait(self.interval)
+            self.wake.wait(self.TICK)
             self.wake.clear()
