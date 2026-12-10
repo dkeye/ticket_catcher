@@ -48,7 +48,7 @@ What a subscriber gets:
 - ⚠️ on the first failed check of the site, ✅ when it responds again;
 - ⌛ when the date has passed: the watch is removed automatically.
 
-All allowed users get ▶ / ⏹ when the bot starts or stops.
+Start and stop are only written to the console log.
 
 Each site is fetched once per check for all its watches, on its own schedule
 (`CHECK_INTERVAL` in the site module, ±10% jitter): cinemas every 3 minutes,

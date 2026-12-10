@@ -429,10 +429,8 @@ if __name__ == '__main__':
         types.BotCommand('help', 'Как это работает'),
     ])
     threading.Thread(target=checker.run_forever, daemon=True).start()
-    for user_id in ALLOWED_USERS:
-        titles = '\n'.join(f'• {escape(w.short_title())}' for w in store.for_chat(user_id)) or 'нет'
-        send([user_id], f'▶ <b>Бот запущен</b>\nТвои подписки:\n{titles}')
+    print(f'{datetime.now():%H:%M:%S} bot started: {len(store.all())} watches, users {ALLOWED_USERS}', flush=True)
     try:
         bot.infinity_polling()
     finally:
-        send(ALLOWED_USERS, '⏹ Бот выключен')
+        print(f'{datetime.now():%H:%M:%S} bot stopped', flush=True)
