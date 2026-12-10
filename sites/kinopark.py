@@ -39,5 +39,6 @@ def fetch(dates: list[str]) -> list[Session]:
             attrs = ', '.join(s.get('SessionAttributeNames') or [])
             text = (f"{s['Time']} {name} ({attrs}), {s['ScreenName']}, "
                     f"{s['TicketPrice']} AMD, мест: {s['SeatsAvailable']}")
-            sessions.append(Session(key=str(s['SessionId']), date=iso, title=name, text=text))
+            all_names = ' '.join(v for v in s['MovieName'].values() if v)  # en + am, for the movie filter
+            sessions.append(Session(key=str(s['SessionId']), date=iso, title=all_names, text=text))
     return sessions

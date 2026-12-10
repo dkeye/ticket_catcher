@@ -17,7 +17,8 @@ The bot works in private chats only and answers only users from `ALLOWED_USERS`
 | `/help` | Short help |
 
 Text dates: `20.01` (nearest upcoming 20 January), `20.01.2027` or `2027-01-20`.
-Without a movie name any session on that date triggers the alert.
+Without a movie name any session on that date triggers the alert. Use the English
+title for the movie filter: it works on all sites (see "Supported sites").
 
 Subscriptions are personal. If several people watch the same site + date + movie,
 the bot keeps one watch with several subscribers; joining a watch whose sessions
@@ -68,7 +69,13 @@ user service or a small server.
 | Name | Site | Source |
 |---|---|---|
 | `katok` | bilet.katok.fanzilla.app | GraphQL API |
-| `kinopark` | kinopark.am | schedule embedded in the home page HTML |
+| `kinopark` | kinopark.am | schedule embedded in the home page HTML (all dates at once) |
+| `cinemastar` | cinemastar.am (Dalma, Rio, Megamall) | Livewire component: one GET + one batched POST for all cinemas × dates |
+| `moscowcinema` | moscowcinema.com → kinomoscow.am | home page HTML, about a week ahead |
+
+Russian pages (`/ru`) are used where the site has them. The movie filter matches the
+title on the page plus the English name or URL slug, so an English name
+("avengers") works on every site; a Russian one only where the page is in Russian.
 
 ## Adding a site
 
