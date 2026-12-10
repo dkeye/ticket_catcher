@@ -182,6 +182,8 @@ def cmd_list(message: types.Message) -> None:
     for i, w in enumerate(watches, 1):
         if w.site in checker.failing_sites:
             status = '⚠️ сайт не отвечает'
+        elif w.blocked_by:
+            status = f'жду, пока откроется продажа на {date.fromisoformat(w.blocked_by):%d.%m}'
         elif w.last_check:
             status = f'найдено {len(w.found)}, проверено {w.last_check}'
         else:

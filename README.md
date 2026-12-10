@@ -34,7 +34,10 @@ What a subscriber gets:
 All allowed users get ▶ / ⏹ when the bot starts or stops.
 
 Each site is fetched once per check cycle for all its watches, and a new watch
-is checked immediately. Watches are stored in `watches.json` and survive restarts.
+is checked immediately. Sales are assumed to open in date order: the bot checks
+dates already on sale plus the nearest future date that is not; later dates wait
+(`/list` shows "жду, пока откроется продажа на …") and are checked in the same
+cycle as soon as that date opens. Watches are stored in `watches.json` and survive restarts.
 
 ## Setup
 
@@ -78,7 +81,7 @@ TITLE = 'My cinema'      # shown on the button
 NEEDS_DATE = True        # False if the site has no dates to pick
 
 def fetch(dates: list[str]) -> list[Session]:
-    """All bookable sessions for the watched dates (YYYY-MM-DD).
+    """All bookable sessions for the requested dates (YYYY-MM-DD).
     Called once per cycle for every watch of the site: make as few requests
     as possible. Return [] if nothing yet, raise on any error."""
 ```

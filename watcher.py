@@ -2,6 +2,10 @@
 
 One watch per (site, date, movie); each Telegram user subscribes to it separately.
 Every site is fetched once per cycle and the result is shared by all its watches.
+
+Sales open in date order: if a future date has no sessions yet, later dates
+can't have them either. So each cycle asks only for the dates already open plus
+the first one that is not; watches on later dates wait (`blocked_by`).
 """
 import json
 import threading
@@ -29,6 +33,7 @@ class Watch:
     subscribers: list[int] = field(default_factory=list)
     found: dict[str, str] = field(default_factory=dict)  # last seen sessions: key -> text
     last_check: str = ''
+    blocked_by: str = ''  # earlier date that is not on sale yet, so this one is not checked
 
     def title(self) -> str:
         text = get_site(self.site).TITLE
@@ -101,6 +106,7 @@ class Checker:
         self.send = send
         self.interval = interval
         self.failing_sites: set[str] = set()
+        self.open_dates: dict[str, set[str]] = {}  # site -> dates seen on sale last time
         self.wake = threading.Event()  # set() to check right now (e.g. a new watch)
 
     def check_once(self) -> None:
@@ -116,7 +122,7 @@ class Checker:
             subscribers = sorted({c for w in watches for c in w.subscribers})
             dates = sorted({w.date for w in watches if w.date})
             try:
-                sessions = get_site(site).fetch(dates)
+                sessions, checked = self.fetch_open_dates(site, dates)
             except Exception as e:
                 print(f'[{site}] ERROR: {e}')
                 if site not in self.failing_sites:
@@ -128,6 +134,10 @@ class Checker:
                 self.send(subscribers, f'✅ {get_site(site).TITLE}: сайт снова отвечает')
 
             for w in watches:
+                if w.date and w.date not in checked:
+                    w.blocked_by = checked[-1]  # the first date not on sale yet
+                    continue
+                w.blocked_by = ''
                 found = {
                     s.key: s.text for s in sessions
                     if (s.date is None or s.date == w.date) and (not w.movie or w.movie in s.title.lower())
@@ -141,6 +151,36 @@ class Checker:
                 w.last_check = datetime.now().strftime('%d.%m %H:%M:%S')
                 print(f'[{site}] {w.title()}: found={len(found)}')
             self.store.save()
+
+    def fetch_open_dates(self, site: str, dates: list[str]) -> tuple[list, list[str]]:
+        """Fetch sessions for the open dates plus the first future date that is not open.
+
+        If that date turns out to be open now, the next one is fetched right away.
+        Returns (sessions, dates actually checked).
+        """
+        module = get_site(site)
+        if not dates:
+            return module.fetch([]), []
+        if site not in self.open_dates:  # first run: learn what is open with one request
+            sessions = module.fetch(dates)
+            self.open_dates[site] = {s.date for s in sessions if s.date}
+            return sessions, dates
+        today = date.today().isoformat()
+        known_open = self.open_dates.get(site, set())
+        checked: list[str] = []
+        while True:
+            prefix = []
+            for d in dates:
+                prefix.append(d)
+                if d > today and d not in known_open:
+                    break
+            if prefix == checked:  # nothing new became open
+                break
+            sessions = module.fetch(prefix)
+            checked = prefix
+            known_open = {s.date for s in sessions if s.date}
+        self.open_dates[site] = known_open
+        return sessions, checked
 
     def run_forever(self) -> None:
         while True:
